@@ -115,9 +115,22 @@ test('a common name can override the first name', sslOpts, async () => {
 test('a tampered request stops verifying', sslOpts, async () => {
   const keys = await generateKeys()
   const csr = await createCsr({ names: ['example.com'], keys })
-  // flip a byte in the middle of the signature
+
+  // rewrite a character inside the signed subject name. the der stays exactly
+  // the same length and shape, so openssl parses it happily and the only
+  // thing wrong is that the signature no longer covers this content.
+  // flipping bytes near the end instead can land in structure rather than in
+  // the signature value, which some builds accept
   const der = Uint8Array.from(csr.der)
-  der[der.length - 10] ^= 0xff
+  const needle = new TextEncoder().encode('example.com')
+  let at = -1
+  outer: for (let i = 0; i + needle.length <= der.length; i++) {
+    for (let k = 0; k < needle.length; k++) if (der[i + k] !== needle[k]) continue outer
+    at = i
+    break
+  }
+  assert.notEqual(at, -1, 'should find the subject name in the der')
+  der[at] = 'X'.charCodeAt(0)
   const pem = toPem(der, 'CERTIFICATE REQUEST')
 
   // the same helper, so this proves the check above is not passing vacuously
