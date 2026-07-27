@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { execFileSync } from 'node:child_process'
+import { execFileSync, spawnSync } from 'node:child_process'
 import { mkdtempSync, writeFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -18,30 +18,24 @@ const sslOpts = OPENSSL ? {} : { skip: 'openssl not installed' }
 /**
  * run the csr past openssl.
  *
- * the exit code is the signal to trust: openssl 3 prints the verify result to
- * stderr on linux and stdout on macos, so matching the message alone passes
- * locally and fails in ci
+ * two portability traps here, both found the hard way in ci:
+ *   - openssl 3 prints the verify result to stdout on macos and stderr on
+ *     linux, so only reading one stream passes locally and fails in ci
+ *   - `req -verify` exits 0 even when the signature is bad on some builds,
+ *     so the exit code cannot be trusted either
+ * reading both streams and matching the message is what works everywhere
  */
 function inspect (pem) {
   const dir = mkdtempSync(join(tmpdir(), 'csrkit-'))
   const f = join(dir, 'r.csr')
   writeFileSync(f, pem)
 
-  let ok = true
-  let verify = ''
-  try {
-    const r = execFileSync('openssl', ['req', '-in', f, '-noout', '-verify'], {
-      encoding: 'utf8',
-      stdio: ['ignore', 'pipe', 'pipe']
-    })
-    verify = r
-  } catch (e) {
-    ok = false
-    verify = String(e.stdout ?? '') + String(e.stderr ?? '')
-  }
-
+  const r = spawnSync('openssl', ['req', '-in', f, '-noout', '-verify'], { encoding: 'utf8' })
+  const verify = String(r.stdout ?? '') + String(r.stderr ?? '')
   const text = execFileSync('openssl', ['req', '-in', f, '-noout', '-text'], { encoding: 'utf8' })
   rmSync(dir, { recursive: true })
+
+  const ok = /verify\s+OK/i.test(verify) && !/failure|did not match|error/i.test(verify)
   return { ok, verify, text }
 }
 
