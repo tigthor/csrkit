@@ -1,0 +1,48 @@
+{
+  "name": "csrkit",
+  "version": "0.1.0",
+  "description": "build pkcs#10 certificate signing requests on webcrypto, zero deps",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "test": "npm run build && node --test test/*.test.js",
+    "prepublishOnly": "npm run build"
+  },
+  "keywords": [
+    "csr",
+    "pkcs10",
+    "x509",
+    "acme",
+    "webcrypto"
+  ],
+  "author": "tigthor",
+  "license": "MIT",
+  "engines": {
+    "node": ">=20"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/tigthor/csrkit.git"
+  },
+  "bugs": {
+    "url": "https://github.com/tigthor/csrkit/issues"
+  },
+  "homepage": "https://github.com/tigthor/csrkit#readme",
+  "devDependencies": {
+    "typescript": "^5.6.0",
+    "@types/node": "^22.0.0"
+  }
+}
