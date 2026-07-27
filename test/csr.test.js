@@ -15,23 +15,42 @@ function hasOpenssl () {
 const OPENSSL = hasOpenssl()
 const sslOpts = OPENSSL ? {} : { skip: 'openssl not installed' }
 
-/** run the csr past openssl and give back what it says */
+/**
+ * run the csr past openssl.
+ *
+ * the exit code is the signal to trust: openssl 3 prints the verify result to
+ * stderr on linux and stdout on macos, so matching the message alone passes
+ * locally and fails in ci
+ */
 function inspect (pem) {
   const dir = mkdtempSync(join(tmpdir(), 'csrkit-'))
   const f = join(dir, 'r.csr')
   writeFileSync(f, pem)
-  const verify = execFileSync('openssl', ['req', '-in', f, '-noout', '-verify'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] })
+
+  let ok = true
+  let verify = ''
+  try {
+    const r = execFileSync('openssl', ['req', '-in', f, '-noout', '-verify'], {
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'pipe']
+    })
+    verify = r
+  } catch (e) {
+    ok = false
+    verify = String(e.stdout ?? '') + String(e.stderr ?? '')
+  }
+
   const text = execFileSync('openssl', ['req', '-in', f, '-noout', '-text'], { encoding: 'utf8' })
   rmSync(dir, { recursive: true })
-  return { verify, text }
+  return { ok, verify, text }
 }
 
 test('openssl verifies an ecdsa p-256 request', sslOpts, async () => {
   const keys = await generateKeys('P-256')
   const csr = await createCsr({ names: ['example.com'], keys })
-  const { verify, text } = inspect(csr.pem)
+  const { ok, text } = inspect(csr.pem)
 
-  assert.match(verify, /verify OK/)
+  assert.ok(ok, 'openssl should verify the request')
   assert.match(text, /Subject: CN\s*=\s*example\.com/)
   assert.match(text, /ecdsa-with-SHA256/)
   assert.match(text, /DNS:example\.com/)
@@ -40,16 +59,16 @@ test('openssl verifies an ecdsa p-256 request', sslOpts, async () => {
 test('openssl verifies a p-384 request', sslOpts, async () => {
   const keys = await generateKeys('P-384')
   const csr = await createCsr({ names: ['a.example.com'], keys })
-  const { verify, text } = inspect(csr.pem)
-  assert.match(verify, /verify OK/)
+  const { ok, text } = inspect(csr.pem)
+  assert.ok(ok, 'openssl should verify the request')
   assert.match(text, /ecdsa-with-SHA384/)
 })
 
 test('openssl verifies an rsa request', sslOpts, async () => {
   const keys = await generateKeys('RSA-2048')
   const csr = await createCsr({ names: ['rsa.example.com'], keys })
-  const { verify, text } = inspect(csr.pem)
-  assert.match(verify, /verify OK/)
+  const { ok, text } = inspect(csr.pem)
+  assert.ok(ok, 'openssl should verify the request')
   assert.match(text, /sha256WithRSAEncryption/)
   assert.match(text, /Public-Key: \(2048 bit\)/)
 })
@@ -57,9 +76,9 @@ test('openssl verifies an rsa request', sslOpts, async () => {
 test('every name lands in the subjectAltName', sslOpts, async () => {
   const keys = await generateKeys()
   const names = ['example.com', 'www.example.com', 'api.example.com', '*.cdn.example.com']
-  const { text, verify } = inspect((await createCsr({ names, keys })).pem)
+  const { text, ok } = inspect((await createCsr({ names, keys })).pem)
 
-  assert.match(verify, /verify OK/)
+  assert.ok(ok, 'openssl should verify the request')
   for (const n of names) {
     assert.ok(text.includes(`DNS:${n}`), `missing ${n}`)
   }
@@ -78,8 +97,8 @@ test('subject fields come through', sslOpts, async () => {
     subject: { O: 'Kokomo Games', OU: 'Platform', C: 'RW', ST: 'Kigali', L: 'Kigali' },
     keys
   })
-  const { text, verify } = inspect(csr.pem)
-  assert.match(verify, /verify OK/)
+  const { text, ok } = inspect(csr.pem)
+  assert.ok(ok, 'openssl should verify the request')
   assert.match(text, /O\s*=\s*Kokomo Games/)
   assert.match(text, /OU\s*=\s*Platform/)
   assert.match(text, /C\s*=\s*RW/)
@@ -101,22 +120,15 @@ test('a tampered request stops verifying', sslOpts, async () => {
   der[der.length - 10] ^= 0xff
   const pem = toPem(der, 'CERTIFICATE REQUEST')
 
-  const dir = mkdtempSync(join(tmpdir(), 'csrkit-'))
-  const f = join(dir, 'bad.csr')
-  writeFileSync(f, pem)
-  let failed = false
-  try {
-    execFileSync('openssl', ['req', '-in', f, '-noout', '-verify'], { stdio: ['ignore', 'pipe', 'pipe'] })
-  } catch { failed = true }
-  rmSync(dir, { recursive: true })
-  assert.ok(failed, 'openssl should reject a tampered request')
+  // the same helper, so this proves the check above is not passing vacuously
+  assert.equal(inspect(pem).ok, false, 'openssl should reject a tampered request')
 })
 
 test('many names at once', sslOpts, async () => {
   const keys = await generateKeys()
   const names = Array.from({ length: 60 }, (_, i) => `host${i}.example.com`)
-  const { verify, text } = inspect((await createCsr({ names, keys })).pem)
-  assert.match(verify, /verify OK/)
+  const { ok, text } = inspect((await createCsr({ names, keys })).pem)
+  assert.ok(ok, 'openssl should verify the request')
   assert.ok(text.includes('DNS:host59.example.com'))
 })
 
